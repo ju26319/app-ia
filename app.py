@@ -3,16 +3,13 @@ import cv2
 import numpy as np
 from PIL import Image
 from ultralytics import YOLO
-import anthropic
-import base64
 import io
 import os
 import tempfile
 import time
-import json
 import re
-from collections import Counter
 from datetime import datetime
+import pytesseract
 
 st.set_page_config(
     page_title="Detector de Placas - Talento Tech 2026",
@@ -48,50 +45,9 @@ if "history" not in st.session_state:
 if "recibo_counter" not in st.session_state:
     st.session_state.recibo_counter = 1
 
-MODELS = [
-    "claude-sonnet-4-5-20250929",
-    "claude-sonnet-4-6",
-    "claude-haiku-4-5-20251001",
-]
-
-PROMPT = (
-    "You are an OCR system for Colombian license plates. "
-    "Format: 3 letters + 3 digits. Positions 1-2-3 are ALWAYS letters, 4-5-6 are ALWAYS digits. "
-    "Key distinctions: "
-    "Q has a tail/slash at bottom-right, O is a clean oval with no marks. "
-    "M has 4 legs with V-shape inside, N has 3 legs. "
-    "B has flat left side, 8 is symmetrical. "
-    "Ignore city text below the plate (FUNZA, CALI, BOGOTA, PASTO, MEDELLIN, ENVIGADO, LA CALERA). "
-    "Remove spaces and dashes. "
-    "Respond with ONLY this JSON and nothing else: "
-    "{\"plate\":\"ABC123\",\"confidence\":0.95}"
-)
-
 @st.cache_resource
 def load_yolo():
     return YOLO("best.pt")
-
-def get_api_key():
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    if key:
-        return key
-    try:
-        key = st.secrets["ANTHROPIC_API_KEY"].strip()
-        if key:
-            return key
-    except Exception:
-        pass
-    return ""
-
-def make_client(api_key):
-    if not api_key:
-        return None
-    return anthropic.Anthropic(api_key=api_key)
-
-def pil_to_b64(img):
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=95)
-    return base64.standard_b64encode(buf.getvalue()).decode()
 
 def detect_plates(model, img_np, conf_thr=0.35):
     results = model(img_np, conf=conf_thr, verbose=False)
@@ -136,66 +92,35 @@ def fix_plate(plate):
             result[i] = letter_to_digit.get(result[i], result[i])
     return "".join(result)
 
-def parse_response(text):
-    text = text.strip()
-    text = re.sub(r"```[a-z]*", "", text).strip().strip("`")
-    try:
-        data = json.loads(text)
-        plate = fix_plate(data.get("plate", "ERROR"))
-        conf = float(data.get("confidence", 0.0))
-        return plate, conf
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r'\{"plate"\s*:\s*"([A-Z0-9]{4,8})"\s*,\s*"confidence"\s*:\s*([\d.]+)\}', text)
-    if match:
-        return fix_plate(match.group(1)), float(match.group(2))
-    match = re.search(r'\{[^}]+\}', text)
-    if match:
+def ocr_local(plate_img):
+    """OCR local gratuito con Tesseract; no utiliza API ni Internet."""
+    img = upscale(plate_img, min_w=600)
+    gray = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2GRAY)
+    variants = [
+        gray,
+        cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1],
+        cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                              cv2.THRESH_BINARY, 31, 11),
+    ]
+    candidates = []
+    config = "--oem 3 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    for variant in variants:
         try:
-            data = json.loads(match.group())
-            return fix_plate(data.get("plate", "ERROR")), float(data.get("confidence", 0.0))
+            data = pytesseract.image_to_data(variant, config=config,
+                                             output_type=pytesseract.Output.DICT)
+            raw = re.sub(r"[^A-Z0-9]", "", "".join(data["text"]).upper())
+            confs = [float(c) for c in data["conf"]
+                     if str(c).strip() not in ("", "-1") and float(c) >= 0]
+            confidence = sum(confs) / len(confs) / 100 if confs else 0.0
+            plate = fix_plate(raw)
+            if plate and re.fullmatch(r"[A-Z]{3}[0-9]{3}", plate):
+                candidates.append((plate, confidence))
         except Exception:
-            pass
-    return None, 0.0
-
-def call_claude(client, b64, model_name):
-    response = client.messages.create(
-        model=model_name,
-        max_tokens=80,
-        messages=[{
-            "role": "user",
-            "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
-                {"type": "text", "text": PROMPT},
-            ],
-        }],
-    )
-    return parse_response(response.content[0].text)
-
-def ocr_claude(client, plate_img):
-    plate_img = upscale(plate_img)
-    b64 = pil_to_b64(plate_img)
-    for model_name in MODELS:
-        try:
-            plate1, conf1 = call_claude(client, b64, model_name)
-            if plate1 is None:
-                continue
-            plate2, conf2 = call_claude(client, b64, model_name)
-            if plate2 is None:
-                return plate1, conf1, model_name
-            if plate1 == plate2:
-                return plate1, max(conf1, conf2), model_name
-            plate3, conf3 = call_claude(client, b64, model_name)
-            if plate3 is None:
-                return plate1, conf1, model_name
-            winner = Counter([plate1, plate2, plate3]).most_common(1)[0][0]
-            avg_conf = (conf1 + conf2 + conf3) / 3
-            return winner, avg_conf, model_name + "(3x)"
-        except anthropic.NotFoundError:
             continue
-        except Exception as e:
-            return "ERROR", 0.0, str(e)
-    return "SIN_MODELO", 0.0, "ninguno"
+    if not candidates:
+        return "ILEGIBLE", 0.0, "Tesseract OCR local"
+    best = max(candidates, key=lambda item: item[1])
+    return best[0], best[1], "Tesseract OCR local"
 
 def draw_boxes(img_np, detections, texts):
     out = img_np.copy()
@@ -210,7 +135,7 @@ def draw_boxes(img_np, detections, texts):
     return out
 
 # ── PDF generators ─────────────────────────────────────────────────────────────
-def generar_recibo_pdf(plate, yolo_conf, claude_conf, img_pil, numero_recibo):
+def generar_recibo_pdf(plate, yolo_conf, ocr_conf, img_pil, numero_recibo):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib import colors
     from reportlab.lib.units import cm
@@ -247,7 +172,7 @@ def generar_recibo_pdf(plate, yolo_conf, claude_conf, img_pil, numero_recibo):
         ("FECHA DE DETECCION:", now.strftime("%d/%m/%Y")),
         ("HORA DE DETECCION:", now.strftime("%H:%M:%S")),
         ("CONFIANZA DETECCION YOLO:", str(round(yolo_conf * 100, 2)) + "%"),
-        ("CONFIANZA OCR CLAUDE:", str(round(claude_conf * 100, 2)) + "%"),
+        ("CONFIANZA OCR LOCAL:", str(round(ocr_conf * 100, 2)) + "%"),
     ]
     c.setFont("Helvetica-Bold", 10)
     c.setFillColor(colors.black)
@@ -392,10 +317,6 @@ def generar_historial_pdf(history):
 # ── Sidebar ─────────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.markdown("### Configuracion")
-    api_key_input = st.text_input("API Key de Anthropic", type="password", placeholder="sk-ant-api03-...")
-    if api_key_input:
-        os.environ["ANTHROPIC_API_KEY"] = api_key_input.strip()
-    st.markdown("---")
     conf_threshold = st.slider("Confianza YOLO minima", 0.1, 0.9, 0.35, 0.05)
     show_crops = st.checkbox("Mostrar recortes", value=True)
     st.markdown("---")
@@ -425,20 +346,18 @@ with st.sidebar:
 # ── Hero ─────────────────────────────────────────────────────────────────────────
 st.markdown(
     '<div class="hero"><h1>Detector de Placas</h1>'
-    '<p>YOLO v8 + Claude Vision - Talento Tech 2026</p></div>',
+    '<p>YOLOv8 + Tesseract OCR local - Sin API ni costos por consulta</p></div>',
     unsafe_allow_html=True,
 )
 
 with st.spinner("Cargando modelo YOLO..."):
     yolo_model = load_yolo()
 
-api_key = get_api_key()
-claude_client = make_client(api_key)
-
-if not api_key:
-    st.warning("Ingresa tu API Key de Anthropic en el panel izquierdo.", icon="🔑")
-else:
-    st.success("API Key detectada correctamente.", icon="✅")
+try:
+    pytesseract.get_tesseract_version()
+    st.success("OCR local disponible: Tesseract.", icon="✅")
+except Exception:
+    st.error("No se encuentra Tesseract instalado. Instálalo con: brew install tesseract")
 
 tab_img, tab_cam, tab_video = st.tabs(["Imagen", "Camara", "Video"])
 
@@ -452,18 +371,16 @@ def process_image(img_pil):
         st.error("No se detectaron placas. Baja la confianza minima o usa otra foto.")
         return
     texts = []
-    llm_ms = 0
-    model_used = "N/A"
-    if claude_client:
-        with st.spinner("Extrayendo texto con Claude Vision..."):
-            t1 = time.time()
-            for crop_pil, _, _ in detections:
-                text, lconf, model_used = ocr_claude(claude_client, crop_pil)
-                texts.append((text, lconf, model_used))
+    ocr_ms = 0
+    model_used = "Tesseract OCR local"
+    with st.spinner("Leyendo caracteres con Tesseract OCR local..."):
+        t1 = time.time()
+        for crop_pil, _, _ in detections:
+            text, lconf, model_used = ocr_local(crop_pil)
+            texts.append((text, lconf, model_used))
+            if text != "ILEGIBLE":
                 st.session_state.history.append({"plate": text, "conf": lconf})
-            llm_ms = int((time.time() - t1) * 1000)
-    else:
-        texts = [("OCR desactivado", 0.0, "N/A")] * len(detections)
+        ocr_ms = int((time.time() - t1) * 1000)
 
     annotated = draw_boxes(img_np, detections, texts)
     annotated_pil = Image.fromarray(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB))
@@ -478,7 +395,7 @@ def process_image(img_pil):
             '<div class="met"><div class="met-val">' + str(len(detections)) + '</div><div class="met-lbl">Placas</div></div>'
             '<div class="met"><div class="met-val">' + str(avg) + '%</div><div class="met-lbl">Confianza</div></div>'
             '<div class="met"><div class="met-val">' + str(yolo_ms) + 'ms</div><div class="met-lbl">YOLO</div></div>'
-            '<div class="met"><div class="met-val">' + str(llm_ms) + 'ms</div><div class="met-lbl">Claude</div></div>'
+            '<div class="met"><div class="met-val">' + str(ocr_ms) + 'ms</div><div class="met-lbl">OCR local</div></div>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -547,9 +464,9 @@ with tab_video:
                 break
             if idx % fstep == 0:
                 dets = detect_plates(yolo_model, frame, conf_thr=conf_threshold)
-                if dets and claude_client:
+                if dets:
                     for crop_pil, _, _ in dets:
-                        text, lconf, _ = ocr_claude(claude_client, crop_pil)
+                        text, lconf, _ = ocr_local(crop_pil)
                         if text not in ("ILEGIBLE", "ERROR", "SIN_MODELO", "ERROR_JSON") and lconf > 0.6:
                             found[text] = max(found.get(text, 0), lconf)
                             st.session_state.history.append({"plate": text, "conf": lconf})
@@ -571,6 +488,6 @@ with tab_video:
             st.warning("No se detectaron placas legibles en el video.")
 
 st.markdown(
-    '<div class="footer">Talento Tech - Bootcamp IA Innovador 2026 - YOLO v8 + Claude Vision</div>',
+    '<div class="footer">Talento Tech - Bootcamp IA Innovador 2026 - YOLOv8 + Tesseract OCR local</div>',
     unsafe_allow_html=True,
 )
