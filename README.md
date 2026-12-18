@@ -1,39 +1,33 @@
-# Detector de placas vehiculares con visión artificial
+# Detector de placas vehiculares
 
-Aplicación local desarrollada con Streamlit. Combina detección de regiones de placas mediante YOLOv8 y reconocimiento óptico de caracteres mediante Tesseract OCR, ejecutado en el propio equipo. No requiere Anthropic, claves API ni pagos por consulta.
+Aplicación de análisis de **fotografías** con Streamlit. YOLOv8 detecta las regiones de las placas y el usuario puede elegir entre dos motores OCR:
 
-## Flujo de procesamiento
+- **Claude Vision:** modo avanzado, pensado para priorizar la precisión visual. Requiere una API key de Anthropic y puede generar cargos según el uso.
+- **Tesseract OCR local:** alternativa gratuita que procesa la imagen en el propio equipo, sin enviar imágenes a servicios externos.
+
+## Flujo
 
 ```text
-Imagen / cámara / video
+Fotografía del vehículo
         ↓
-Detección de la región de placa con YOLOv8
+Detección de placa con YOLOv8
         ↓
-Recorte y preprocesamiento de imagen
+Recorte de la región detectada
         ↓
-Lectura local del texto con Tesseract OCR
+Elección del OCR: Claude Vision o Tesseract local
         ↓
-Resultado, historial de sesión y recibo PDF
+Matrícula, confianza disponible, recortes e informe PDF
 ```
 
-## Funcionalidades
+## Funciones
 
-- Carga de imágenes JPG, PNG, WEBP y BMP.
-- Captura desde cámara del navegador.
-- Análisis de videos fotograma a fotograma.
+- Carga de fotografías JPG, JPEG, PNG, WEBP y BMP.
 - Detección de placas con el modelo YOLO incluido (`best.pt`).
-- OCR local con varias variantes de preprocesamiento.
-- Historial de resultados y exportación PDF.
+- Selección entre Claude Vision y Tesseract OCR local.
+- Historial de detecciones de la sesión.
+- Recortes de placas y descarga de recibos e historial en PDF.
 
-## Tecnologías
-
-Python · Streamlit · Ultralytics YOLOv8 · OpenCV · NumPy · Pillow · Tesseract OCR · pytesseract · ReportLab
-
-## Requisitos
-
-- Python 3.10 o superior compatible con las dependencias.
-- Homebrew en macOS para instalar el ejecutable Tesseract.
-- Archivo de pesos `best.pt` en la carpeta del proyecto.
+La interfaz se limita intencionalmente al análisis de imágenes fijas; no incluye captura de cámara ni procesamiento de video.
 
 ## Instalación en macOS
 
@@ -48,13 +42,23 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-En Windows y Linux también se debe instalar el ejecutable Tesseract mediante el gestor de paquetes correspondiente antes de iniciar Streamlit.
+## Uso
 
-## Evaluación y limitaciones
+1. Sube una fotografía del vehículo.
+2. Ajusta el umbral mínimo de confianza de YOLO si es necesario.
+3. En el panel lateral selecciona el motor OCR.
+4. Para Claude Vision, introduce tu clave de Anthropic en el campo protegido. No la publiques en GitHub ni la compartas en capturas.
+5. Para uso sin API, selecciona Tesseract local.
 
-La calidad del OCR depende de la resolución, iluminación, ángulo, enfoque, reflejos y tamaño de la placa. La confianza reportada por Tesseract es una estimación del motor OCR y no equivale a una probabilidad calibrada de que la matrícula sea correcta. El formato colombiano de tres letras y tres números se utiliza como validación; el sistema no debe considerarse un mecanismo oficial de identificación sin validación adicional.
+## Consideraciones
 
-El procesamiento de imágenes se realiza localmente en esta versión y no se envía a un servicio de visión externo.
+La precisión depende de la calidad, iluminación, resolución y ángulo de la fotografía. La confianza informada por un motor OCR no equivale necesariamente a una probabilidad calibrada. Verifica siempre la matrícula antes de utilizar el resultado para decisiones operativas.
+
+Claude Vision envía el recorte de la placa al servicio de Anthropic para su análisis. Tesseract procesa localmente. El modo Claude requiere una API key y está sujeto a los precios y condiciones del proveedor.
+
+## Tecnologías
+
+Python · Streamlit · Ultralytics YOLOv8 · OpenCV · Pillow · Tesseract OCR · pytesseract · Anthropic API · ReportLab
 
 ## Autoría
 
