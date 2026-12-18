@@ -1,6 +1,6 @@
 # Detector de placas vehiculares con visión artificial
 
-Aplicación desarrollada con Streamlit para detectar placas vehiculares en imágenes, fotografías capturadas desde cámara y videos. El flujo combina detección de regiones con YOLOv8 y lectura contextual del texto mediante Claude Vision.
+Aplicación local desarrollada con Streamlit. Combina detección de regiones de placas mediante YOLOv8 y reconocimiento óptico de caracteres mediante Tesseract OCR, ejecutado en el propio equipo. No requiere Anthropic, claves API ni pagos por consulta.
 
 ## Flujo de procesamiento
 
@@ -11,69 +11,50 @@ Detección de la región de placa con YOLOv8
         ↓
 Recorte y preprocesamiento de imagen
         ↓
-Lectura del texto con Claude Vision
+Lectura local del texto con Tesseract OCR
         ↓
-Resultado estructurado e historial de sesión
+Resultado, historial de sesión y recibo PDF
 ```
 
 ## Funcionalidades
 
-- Carga de imágenes JPG/PNG.
+- Carga de imágenes JPG, PNG, WEBP y BMP.
 - Captura desde cámara del navegador.
-- Análisis de archivos de video fotograma a fotograma.
-- Detección de la región de placa mediante un modelo YOLO.
-- Lectura de texto mediante la API de Anthropic.
-- Historial de resultados durante la sesión.
+- Análisis de videos fotograma a fotograma.
+- Detección de placas con el modelo YOLO incluido (`best.pt`).
+- OCR local con varias variantes de preprocesamiento.
+- Historial de resultados y exportación PDF.
 
 ## Tecnologías
 
-Python · Streamlit · Ultralytics YOLOv8 · OpenCV · NumPy · Pillow · Anthropic API
+Python · Streamlit · Ultralytics YOLOv8 · OpenCV · NumPy · Pillow · Tesseract OCR · pytesseract · ReportLab
 
 ## Requisitos
 
-- Python 3.10 (según la configuración de despliegue del proyecto).
-- Dependencias declaradas en `requirements.txt`.
-- Archivo de pesos `best.pt` en la ubicación esperada por la aplicación.
-- Variable de entorno `ANTHROPIC_API_KEY`.
+- Python 3.10 o superior compatible con las dependencias.
+- Homebrew en macOS para instalar el ejecutable Tesseract.
+- Archivo de pesos `best.pt` en la carpeta del proyecto.
 
-## Instalación y ejecución
+## Instalación en macOS
 
 ```bash
+brew install tesseract
 git clone https://github.com/ju26319/app-ia.git
 cd app-ia
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
+python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-Configura la clave de Anthropic:
-
-```bash
-# macOS/Linux
-export ANTHROPIC_API_KEY="tu_clave"
-
-# PowerShell
-$env:ANTHROPIC_API_KEY="tu_clave"
-```
-
-Ejecuta la aplicación:
-
-```bash
 streamlit run app.py
 ```
 
-## Despliegue
-
-En Streamlit Community Cloud, conecta el repositorio, selecciona `app.py` como archivo principal y configura `ANTHROPIC_API_KEY` en **App settings → Secrets**. Verifica que el archivo de pesos esté disponible en el despliegue y considera el consumo de memoria al procesar videos.
+En Windows y Linux también se debe instalar el ejecutable Tesseract mediante el gestor de paquetes correspondiente antes de iniciar Streamlit.
 
 ## Evaluación y limitaciones
 
-El rendimiento depende de la calidad de imagen, iluminación, ángulo, oclusión, resolución y características de las placas. Las cifras de precisión obtenidas en pruebas propias deben reportarse junto con el conjunto de evaluación y sus condiciones; no representan una garantía de desempeño en todos los escenarios.
+La calidad del OCR depende de la resolución, iluminación, ángulo, enfoque, reflejos y tamaño de la placa. La confianza reportada por Tesseract es una estimación del motor OCR y no equivale a una probabilidad calibrada de que la matrícula sea correcta. El formato colombiano de tres letras y tres números se utiliza como validación; el sistema no debe considerarse un mecanismo oficial de identificación sin validación adicional.
 
-Las imágenes enviadas a Claude Vision se procesan mediante un servicio externo. No utilices imágenes sensibles o datos personales sin contar con autorización y una base legítima para hacerlo.
+El procesamiento de imágenes se realiza localmente en esta versión y no se envía a un servicio de visión externo.
 
 ## Autoría
 
