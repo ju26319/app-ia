@@ -1,61 +1,80 @@
-# 🚗 Detector de Placas · Talento Tech 2026
+# Detector de placas vehiculares con visión artificial
 
-Detección y extracción de texto de placas vehiculares usando **YOLO v8 + Claude Vision**.
+Aplicación desarrollada con Streamlit para detectar placas vehiculares en imágenes, fotografías capturadas desde cámara y videos. El flujo combina detección de regiones con YOLOv8 y lectura contextual del texto mediante Claude Vision.
 
-## Pipeline de precisión
+## Flujo de procesamiento
 
+```text
+Imagen / cámara / video
+        ↓
+Detección de la región de placa con YOLOv8
+        ↓
+Recorte y preprocesamiento de imagen
+        ↓
+Lectura del texto con Claude Vision
+        ↓
+Resultado estructurado e historial de sesión
 ```
-Imagen → YOLO (detecta y recorta la placa) → Claude Vision (lee el texto exacto)
-```
-
-Este enfoque dual supera al OCR tradicional (~90%+ de precisión).
-
-## Configuración local
-
-1. Clona el repositorio
-2. Instala dependencias:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Asegúrate de tener `best.pt` en la raíz del proyecto
-4. Exporta tu API Key de Anthropic:
-   ```bash
-   export ANTHROPIC_API_KEY="sk-ant-..."
-   ```
-5. Ejecuta:
-   ```bash
-   streamlit run app.py
-   ```
-6. Abre http://localhost:8501
-
-## Deploy en Streamlit Cloud
-
-1. Sube el proyecto a GitHub (con `best.pt`, `app.py`, `requirements.txt`, `runtime.txt`)
-2. Crea una app en [share.streamlit.io](https://share.streamlit.io)
-3. En **Secrets**, agrega:
-   ```toml
-   ANTHROPIC_API_KEY = "sk-ant-..."
-   ```
-4. Selecciona Python 3.10 en configuración avanzada
-5. Deploy
 
 ## Funcionalidades
 
-- 📷 **Imagen**: Sube JPG/PNG y extrae placas al instante
-- 📸 **Cámara**: Toma foto directamente desde el navegador
-- 🎥 **Video**: Analiza MP4/AVI fotograma a fotograma
-- 📋 **Historial**: Panel lateral con placas detectadas en la sesión
+- Carga de imágenes JPG/PNG.
+- Captura desde cámara del navegador.
+- Análisis de archivos de video fotograma a fotograma.
+- Detección de la región de placa mediante un modelo YOLO.
+- Lectura de texto mediante la API de Anthropic.
+- Historial de resultados durante la sesión.
 
-## Variables de entorno / Secrets
+## Tecnologías
 
-| Variable | Descripción |
-|---|---|
-| `ANTHROPIC_API_KEY` | API Key de Anthropic (obligatoria para OCR) |
+Python · Streamlit · Ultralytics YOLOv8 · OpenCV · NumPy · Pillow · Anthropic API
 
-## Notas técnicas
+## Requisitos
 
-- El modelo YOLO detecta la región de la placa
-- Claude Vision (`claude-opus-4-5`) extrae el texto con contexto semántico
-- Los recortes se upscalea a mínimo 320px antes de enviarse a Claude
-- Se retorna JSON estructurado: `{ plate, confidence, country_hint }`
-# app-ia
+- Python 3.10 (según la configuración de despliegue del proyecto).
+- Dependencias declaradas en `requirements.txt`.
+- Archivo de pesos `best.pt` en la ubicación esperada por la aplicación.
+- Variable de entorno `ANTHROPIC_API_KEY`.
+
+## Instalación y ejecución
+
+```bash
+git clone https://github.com/ju26319/app-ia.git
+cd app-ia
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# macOS/Linux:
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Configura la clave de Anthropic:
+
+```bash
+# macOS/Linux
+export ANTHROPIC_API_KEY="tu_clave"
+
+# PowerShell
+$env:ANTHROPIC_API_KEY="tu_clave"
+```
+
+Ejecuta la aplicación:
+
+```bash
+streamlit run app.py
+```
+
+## Despliegue
+
+En Streamlit Community Cloud, conecta el repositorio, selecciona `app.py` como archivo principal y configura `ANTHROPIC_API_KEY` en **App settings → Secrets**. Verifica que el archivo de pesos esté disponible en el despliegue y considera el consumo de memoria al procesar videos.
+
+## Evaluación y limitaciones
+
+El rendimiento depende de la calidad de imagen, iluminación, ángulo, oclusión, resolución y características de las placas. Las cifras de precisión obtenidas en pruebas propias deben reportarse junto con el conjunto de evaluación y sus condiciones; no representan una garantía de desempeño en todos los escenarios.
+
+Las imágenes enviadas a Claude Vision se procesan mediante un servicio externo. No utilices imágenes sensibles o datos personales sin contar con autorización y una base legítima para hacerlo.
+
+## Autoría
+
+Proyecto desarrollado en el contexto de Talento Tech 2026.
