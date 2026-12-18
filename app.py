@@ -93,34 +93,51 @@ def fix_plate(plate):
     return "".join(result)
 
 def ocr_local(plate_img):
-    """OCR local gratuito con Tesseract; no utiliza API ni Internet."""
-    img = upscale(plate_img, min_w=600)
+    """OCR local gratuito con Tesseract y varias configuraciones."""
+    img = upscale(plate_img, min_w=900)
     gray = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2GRAY)
+    # Ampliar el recorte para que los caracteres ocupen más píxeles.
+    gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    gray = cv2.bilateralFilter(gray, 7, 50, 50)
     variants = [
         gray,
         cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1],
         cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                              cv2.THRESH_BINARY, 31, 11),
+                              cv2.THRESH_BINARY, 31, 9),
+    ]
+    configs = [
+        "--oem 3 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+        "--oem 3 --psm 8 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+        "--oem 3 --psm 13 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
     ]
     candidates = []
-    config = "--oem 3 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     for variant in variants:
-        try:
-            data = pytesseract.image_to_data(variant, config=config,
-                                             output_type=pytesseract.Output.DICT)
-            raw = re.sub(r"[^A-Z0-9]", "", "".join(data["text"]).upper())
-            confs = [float(c) for c in data["conf"]
-                     if str(c).strip() not in ("", "-1") and float(c) >= 0]
-            confidence = sum(confs) / len(confs) / 100 if confs else 0.0
-            plate = fix_plate(raw)
-            if plate and re.fullmatch(r"[A-Z]{3}[0-9]{3}", plate):
-                candidates.append((plate, confidence))
-        except Exception:
-            continue
+        for config in configs:
+            try:
+                data = pytesseract.image_to_data(
+                    variant, config=config, output_type=pytesseract.Output.DICT
+                )
+                raw = re.sub(r"[^A-Z0-9]", "", "".join(data["text"]).upper())
+                confs = []
+                for value in data["conf"]:
+                    try:
+                        number = float(value)
+                        if number >= 0:
+                            confs.append(number)
+                    except (TypeError, ValueError):
+                        pass
+                confidence = sum(confs) / len(confs) / 100 if confs else 0.0
+                plate = fix_plate(raw)
+                if re.fullmatch(r"[A-Z]{3}[0-9]{3}", plate or ""):
+                    candidates.append((plate, confidence))
+            except Exception:
+                continue
     if not candidates:
         return "ILEGIBLE", 0.0, "Tesseract OCR local"
-    best = max(candidates, key=lambda item: item[1])
-    return best[0], best[1], "Tesseract OCR local"
+    # La confianza procede del motor; no se inventa si Tesseract no la reporta.
+    return max(candidates, key=lambda item: item[1])[0], max(
+        candidates, key=lambda item: item[1]
+    )[1], "Tesseract OCR local"
 
 def draw_boxes(img_np, detections, texts):
     out = img_np.copy()
