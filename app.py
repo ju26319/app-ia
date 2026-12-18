@@ -10,6 +10,9 @@ import time
 import re
 from datetime import datetime
 import pytesseract
+import anthropic
+import base64
+import json
 
 st.set_page_config(
     page_title="Detector de Placas - Talento Tech 2026",
@@ -129,6 +132,37 @@ def ocr_local(plate_img):
         return "ILEGIBLE", 0.0, "Tesseract OCR local"
     best = max(candidates, key=lambda item: item[1])
     return best[0], best[1], "Tesseract OCR local"
+
+def ocr_claude(plate_img, api_key):
+    """OCR opcional con Claude Vision; requiere una API key válida."""
+    if not api_key:
+        return "SIN_API", 0.0, "Claude Vision"
+    client = anthropic.Anthropic(api_key=api_key)
+    buffer = io.BytesIO()
+    plate_img.convert("RGB").save(buffer, format="JPEG", quality=95)
+    image_b64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
+    prompt = ("Lee la matrícula. Es una placa colombiana de tres letras y tres números. "
+              "No inventes caracteres. Devuelve solo JSON: {"+chr(34)+"plate"+chr(34)+": "+chr(34)+"ABC123"+chr(34)+", "+chr(34)+"confidence"+chr(34)+": 0.0}.")
+    try:
+        response = client.messages.create(
+            model="claude-sonnet-4-5-20250929", max_tokens=120, temperature=0,
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image_b64}},
+                {"type": "text", "text": prompt},
+            ]}],
+        )
+        raw = "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
+        match = re.search(r"\{.*?\}", raw, re.DOTALL)
+        if not match:
+            return "ILEGIBLE", 0.0, "Claude Vision"
+        result = json.loads(match.group(0))
+        plate = fix_plate(str(result.get("plate", "")))
+        confidence = float(result.get("confidence", 0.0))
+        if not re.fullmatch(r"[A-Z]{3}[0-9]{3}", plate or ""):
+            return "ILEGIBLE", 0.0, "Claude Vision"
+        return plate, max(0.0, min(confidence, 1.0)), "Claude Vision"
+    except Exception as exc:
+        return "ERROR_OCR", 0.0, "Claude Vision: " + str(exc)
 
 def draw_boxes(img_np, detections, texts):
     out = img_np.copy()
@@ -326,6 +360,12 @@ def generar_historial_pdf(history):
 with st.sidebar:
     st.markdown("### Configuracion")
     conf_threshold = st.slider("Confianza YOLO minima", 0.1, 0.9, 0.35, 0.05)
+    ocr_mode = st.radio("Motor de reconocimiento", ["Tesseract local (gratis)", "Claude Vision (mayor precisión)"], index=0)
+    anthropic_key = ""
+    if ocr_mode == "Claude Vision (mayor precisión)":
+        anthropic_key = st.text_input("API Key de Anthropic", type="password")
+        if not anthropic_key:
+            st.info("Introduce una API Key para usar Claude. Sin ella puedes seleccionar Tesseract local.")
     show_crops = st.checkbox("Mostrar recortes", value=True)
     st.markdown("---")
     st.markdown("**Historial**")
@@ -354,7 +394,7 @@ with st.sidebar:
 # ── Hero ─────────────────────────────────────────────────────────────────────────
 st.markdown(
     '<div class="hero"><h1>Detector de Placas</h1>'
-    '<p>YOLOv8 + Tesseract OCR local - Sin API ni costos por consulta</p></div>',
+    '<p>YOLOv8 + Claude Vision / Tesseract OCR local</p></div>',
     unsafe_allow_html=True,
 )
 
@@ -367,7 +407,6 @@ try:
 except Exception:
     st.error("No se encuentra Tesseract instalado. Instálalo con: brew install tesseract")
 
-tab_img, tab_cam, tab_video = st.tabs(["Imagen", "Camara", "Video"])
 
 def process_image(img_pil):
     img_np = cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
@@ -380,11 +419,14 @@ def process_image(img_pil):
         return
     texts = []
     ocr_ms = 0
-    model_used = "Tesseract OCR local"
-    with st.spinner("Leyendo caracteres con Tesseract OCR local..."):
+    model_used = ocr_mode
+    with st.spinner("Leyendo caracteres..."):
         t1 = time.time()
         for crop_pil, _, _ in detections:
-            text, lconf, model_used = ocr_local(crop_pil)
+            if ocr_mode == "Claude Vision (mayor precisión)":
+                text, lconf, model_used = ocr_claude(crop_pil, anthropic_key)
+            else:
+                text, lconf, model_used = ocr_local(crop_pil)
             texts.append((text, lconf, model_used))
             if text != "ILEGIBLE":
                 st.session_state.history.append({"plate": text, "conf": lconf})
@@ -404,7 +446,7 @@ def process_image(img_pil):
             '<div class="met"><div class="met-val">' + str(len(detections)) + '</div><div class="met-lbl">Placas</div></div>'
             '<div class="met"><div class="met-val">' + str(avg) + '</div><div class="met-lbl">Confianza</div></div>'
             '<div class="met"><div class="met-val">' + str(yolo_ms) + 'ms</div><div class="met-lbl">YOLO</div></div>'
-            '<div class="met"><div class="met-val">' + str(ocr_ms) + 'ms</div><div class="met-lbl">OCR local</div></div>'
+            '<div class="met"><div class="met-val">' + str(ocr_ms) + 'ms</div><div class="met-lbl">OCR</div></div>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -424,7 +466,7 @@ def process_image(img_pil):
                 st.image(crop_pil, caption="Recorte " + str(i + 1), width=240)
 
             # Boton descargar recibo PDF
-            if text not in ("OCR desactivado", "ILEGIBLE", "ERROR", "SIN_MODELO", "ERROR_JSON"):
+            if text not in ("OCR desactivado", "ILEGIBLE", "ERROR", "ERROR_OCR", "SIN_API", "SIN_MODELO", "ERROR_JSON"):
                 num = st.session_state.recibo_counter
                 pdf_buf = generar_recibo_pdf(text, yconf, lconf, img_pil, num)
                 st.download_button(
@@ -436,67 +478,15 @@ def process_image(img_pil):
                 )
                 st.session_state.recibo_counter += 1
 
-with tab_img:
-    uploaded = st.file_uploader(
-        "Sube una imagen del vehiculo",
-        type=["jpg", "jpeg", "png", "webp", "bmp"],
-        label_visibility="collapsed",
-    )
-    if uploaded:
-        process_image(Image.open(uploaded).convert("RGB"))
-
-with tab_cam:
-    cam = st.camera_input("Toma una foto")
-    if cam:
-        process_image(Image.open(cam).convert("RGB"))
-
-with tab_video:
-    vfile = st.file_uploader(
-        "Sube un video",
-        type=["mp4", "avi", "mov", "mkv"],
-        label_visibility="collapsed",
-        key="vid",
-    )
-    fstep = st.slider("Analizar cada N fotogramas", 10, 60, 30)
-    if vfile and st.button("Analizar video"):
-        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
-            tmp.write(vfile.read())
-            tmp_path = tmp.name
-        cap = cv2.VideoCapture(tmp_path)
-        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        found = {}
-        prog = st.progress(0, text="Analizando...")
-        idx = 0
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
-            if idx % fstep == 0:
-                dets = detect_plates(yolo_model, frame, conf_thr=conf_threshold)
-                if dets:
-                    for crop_pil, _, _ in dets:
-                        text, lconf, _ = ocr_local(crop_pil)
-                        if text not in ("ILEGIBLE", "ERROR", "SIN_MODELO", "ERROR_JSON") and lconf > 0.6:
-                            found[text] = max(found.get(text, 0), lconf)
-                            st.session_state.history.append({"plate": text, "conf": lconf})
-            idx += 1
-            prog.progress(min(idx / max(total, 1), 1.0), text="Fotograma " + str(idx) + "/" + str(total))
-        cap.release()
-        os.unlink(tmp_path)
-        prog.empty()
-        if found:
-            st.success(str(len(found)) + " placa(s) encontradas")
-            for plate, conf in sorted(found.items(), key=lambda x: -x[1]):
-                badge = "badge-ok" if conf >= 0.85 else "badge-low"
-                st.markdown(
-                    '<div class="plate-box"><div class="plate-text">' + plate + '</div><br>'
-                    '<span class="' + badge + '">Confianza: ' + str(round(conf * 100, 1)) + '%</span></div>',
-                    unsafe_allow_html=True,
-                )
-        else:
-            st.warning("No se detectaron placas legibles en el video.")
+uploaded = st.file_uploader(
+    "Sube una imagen del vehículo",
+    type=["jpg", "jpeg", "png", "webp", "bmp"],
+    label_visibility="collapsed",
+)
+if uploaded:
+    process_image(Image.open(uploaded).convert("RGB"))
 
 st.markdown(
-    '<div class="footer">Talento Tech - Bootcamp IA Innovador 2026 - YOLOv8 + Tesseract OCR local</div>',
+    '<div class="footer">Talento Tech - Bootcamp IA Innovador 2026 - YOLOv8 + dos motores OCR: Claude Vision y Tesseract local</div>',
     unsafe_allow_html=True,
 )
