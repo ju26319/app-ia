@@ -424,7 +424,7 @@ def process_image(img_pil):
                 '<div class="plate-box">'
                 '<div style="color:rgb(148,163,184);font-size:12px;margin-bottom:6px">PLACA ' + str(i + 1) + '</div>'
                 '<div class="plate-text">' + text + '</div><br>'
-                '<span class="' + badge + '">Claude ' + str(round(lconf * 100, 1)) + '%  YOLO ' + str(round(yconf * 100, 1)) + '%</span>'
+                '<span class="' + badge + '">OCR local ' + str(round(lconf * 100, 1)) + '%  YOLO ' + str(round(yconf * 100, 1)) + '%</span>'
                 '</div>',
                 unsafe_allow_html=True,
             )
