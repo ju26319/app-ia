@@ -93,51 +93,42 @@ def fix_plate(plate):
     return "".join(result)
 
 def ocr_local(plate_img):
-    """OCR local gratuito con Tesseract y varias configuraciones."""
-    img = upscale(plate_img, min_w=900)
+    """OCR local optimizado: dos pasadas rápidas, sin servicios externos."""
+    img = upscale(plate_img, min_w=650)
     gray = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2GRAY)
-    # Ampliar el recorte para que los caracteres ocupen más píxeles.
-    gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-    gray = cv2.bilateralFilter(gray, 7, 50, 50)
+    gray = cv2.resize(gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
     variants = [
         gray,
         cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1],
-        cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                              cv2.THRESH_BINARY, 31, 9),
     ]
-    configs = [
-        "--oem 3 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-        "--oem 3 --psm 8 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-        "--oem 3 --psm 13 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-    ]
+    config = "--oem 3 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     candidates = []
     for variant in variants:
-        for config in configs:
-            try:
-                data = pytesseract.image_to_data(
-                    variant, config=config, output_type=pytesseract.Output.DICT
-                )
-                raw = re.sub(r"[^A-Z0-9]", "", "".join(data["text"]).upper())
-                confs = []
-                for value in data["conf"]:
-                    try:
-                        number = float(value)
-                        if number >= 0:
-                            confs.append(number)
-                    except (TypeError, ValueError):
-                        pass
-                confidence = sum(confs) / len(confs) / 100 if confs else 0.0
-                plate = fix_plate(raw)
-                if re.fullmatch(r"[A-Z]{3}[0-9]{3}", plate or ""):
-                    candidates.append((plate, confidence))
-            except Exception:
-                continue
+        try:
+            data = pytesseract.image_to_data(
+                variant, config=config, output_type=pytesseract.Output.DICT
+            )
+            raw = re.sub(r"[^A-Z0-9]", "", "".join(data["text"]).upper())
+            confs = []
+            for value in data["conf"]:
+                try:
+                    number = float(value)
+                    if number > 0:
+                        confs.append(number)
+                except (TypeError, ValueError):
+                    pass
+            confidence = sum(confs) / len(confs) / 100 if confs else 0.0
+            plate = fix_plate(raw)
+            if re.fullmatch(r"[A-Z]{3}[0-9]{3}", plate or ""):
+                candidates.append((plate, confidence))
+                if confidence > 0:
+                    break
+        except Exception:
+            continue
     if not candidates:
         return "ILEGIBLE", 0.0, "Tesseract OCR local"
-    # La confianza procede del motor; no se inventa si Tesseract no la reporta.
-    return max(candidates, key=lambda item: item[1])[0], max(
-        candidates, key=lambda item: item[1]
-    )[1], "Tesseract OCR local"
+    best = max(candidates, key=lambda item: item[1])
+    return best[0], best[1], "Tesseract OCR local"
 
 def draw_boxes(img_np, detections, texts):
     out = img_np.copy()
@@ -406,11 +397,12 @@ def process_image(img_pil):
     with col_img:
         st.image(annotated_pil, use_column_width=True, caption="Resultado")
     with col_res:
-        avg = int(np.mean([c for _, c, _ in texts]) * 100) if texts else 0
+        avg_values = [c for _, c, _ in texts if c > 0]
+        avg = str(round(np.mean(avg_values) * 100)) + "%" if avg_values else "N/D"
         st.markdown(
             '<div class="metrics">'
             '<div class="met"><div class="met-val">' + str(len(detections)) + '</div><div class="met-lbl">Placas</div></div>'
-            '<div class="met"><div class="met-val">' + str(avg) + '%</div><div class="met-lbl">Confianza</div></div>'
+            '<div class="met"><div class="met-val">' + str(avg) + '</div><div class="met-lbl">Confianza</div></div>'
             '<div class="met"><div class="met-val">' + str(yolo_ms) + 'ms</div><div class="met-lbl">YOLO</div></div>'
             '<div class="met"><div class="met-val">' + str(ocr_ms) + 'ms</div><div class="met-lbl">OCR local</div></div>'
             '</div>',
@@ -424,7 +416,7 @@ def process_image(img_pil):
                 '<div class="plate-box">'
                 '<div style="color:rgb(148,163,184);font-size:12px;margin-bottom:6px">PLACA ' + str(i + 1) + '</div>'
                 '<div class="plate-text">' + text + '</div><br>'
-                '<span class="' + badge + '">OCR local ' + str(round(lconf * 100, 1)) + '%  YOLO ' + str(round(yconf * 100, 1)) + '%</span>'
+                '<span class="' + badge + '">OCR local ' + (str(round(lconf * 100, 1)) + '%' if lconf > 0 else 'confianza N/D') + '  YOLO ' + str(round(yconf * 100, 1)) + '%</span>'
                 '</div>',
                 unsafe_allow_html=True,
             )
